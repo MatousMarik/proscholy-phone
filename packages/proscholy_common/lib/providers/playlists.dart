@@ -5,10 +5,9 @@ import 'package:proscholy_common/models/user_text.dart';
 import 'package:proscholy_common/models/generated/objectbox.g.dart';
 import 'package:proscholy_common/models/playlist.dart';
 import 'package:proscholy_common/models/playlist_record.dart';
+import 'package:proscholy_common/models/settings.dart';
 import 'package:proscholy_common/models/song_lyric.dart';
 import 'package:proscholy_common/providers/app_dependencies.dart';
-import 'package:proscholy_common/providers/bible_passage.dart';
-import 'package:proscholy_common/providers/user_text.dart';
 import 'package:proscholy_common/providers/settings.dart';
 import 'package:proscholy_common/providers/utils.dart';
 
@@ -76,6 +75,8 @@ class PlaylistNotifier extends _$PlaylistNotifier {
             state!.copyWith(
               name: name,
               records: ToMany(items: records),
+              // the copy is a new playlist on other devices too
+              syncId: '',
             ),
           );
     });
@@ -86,15 +87,7 @@ class PlaylistNotifier extends _$PlaylistNotifier {
     final records = _records();
 
     _store.runInTransaction(TxMode.write, () {
-      _store.box<PlaylistRecord>().removeMany([for (final record in records) record.id]);
-      _store.box<UserText>().removeMany([
-        for (final record in records)
-          if (record.userText.targetId != 0) record.userText.targetId,
-      ]);
-      _store.box<BiblePassage>().removeMany([
-        for (final record in records)
-          if (record.biblePassage.targetId != 0) record.biblePassage.targetId,
-      ]);
+      removePlaylistRecords(_store, records);
       _store.box<Playlist>().remove(id);
     });
 
@@ -163,16 +156,7 @@ class PlaylistNotifier extends _$PlaylistNotifier {
   }
 
   // records are read from store, as records of loaded playlist are not up to date after adding or removing some
-  List<PlaylistRecord> _records() {
-    final queryBuilder = _store.box<PlaylistRecord>().query(PlaylistRecord_.playlist.equals(id))
-      ..order(PlaylistRecord_.rank);
-    final query = queryBuilder.build();
-    final records = query.find();
-
-    query.close();
-
-    return records;
-  }
+  List<PlaylistRecord> _records() => playlistRecords(_store, id);
 
   // record is inserted after record with `afterRank` or as the last one, ranks of all records are updated
   PlaylistRecord _addRecord(PlaylistRecord record, int? afterRank) {
@@ -213,6 +197,139 @@ BiblePassage _storeBiblePassage(Ref ref, BiblePassage biblePassage) {
   return storedBiblePassage;
 }
 
+// records of the playlist ordered by rank
+List<PlaylistRecord> playlistRecords(Store store, int playlistId) {
+  final queryBuilder = store.box<PlaylistRecord>().query(PlaylistRecord_.playlist.equals(playlistId))
+    ..order(PlaylistRecord_.rank);
+  final query = queryBuilder.build();
+  final records = query.find();
+
+  query.close();
+
+  return records;
+}
+
+// bible passages and user texts of the records are removed too
+void removePlaylistRecords(Store store, List<PlaylistRecord> records) {
+  store.runInTransaction(TxMode.write, () {
+    store.box<PlaylistRecord>().removeMany([for (final record in records) record.id]);
+    store.box<UserText>().removeMany([
+      for (final record in records)
+        if (record.userText.targetId != 0) record.userText.targetId,
+    ]);
+    store.box<BiblePassage>().removeMany([
+      for (final record in records)
+        if (record.biblePassage.targetId != 0) record.biblePassage.targetId,
+    ]);
+  });
+}
+
+// playlist in the format of shared `.proscholy` files, synced playlists use it too
+Map<String, dynamic> playlistData(Store store, Playlist playlist) {
+  final records = <Map<String, dynamic>>[];
+
+  for (final playlistRecord in playlistRecords(store, playlist.id)) {
+    final songLyricId = playlistRecord.songLyric.targetId;
+    final biblePassage = playlistRecord.biblePassage.target;
+    final userText = playlistRecord.userText.target;
+
+    SongLyricSettingsModel? songLyricSettings;
+
+    if (songLyricId != 0) {
+      final query = store
+          .box<SongLyricSettingsModel>()
+          .query(SongLyricSettingsModel_.songLyric.equals(songLyricId))
+          .build();
+
+      songLyricSettings = query.findFirst();
+
+      query.close();
+    }
+
+    records.add({
+      'rank': playlistRecord.rank,
+      if (songLyricId != 0)
+        'song_lyric': {
+          'id': songLyricId,
+          if (songLyricSettings != null) ...{
+            'accidentals': songLyricSettings.accidentals,
+            'transposition': songLyricSettings.transposition,
+          },
+        },
+      if (biblePassage != null)
+        'bible_verse': {
+          'book': biblePassage.book,
+          'chapter': biblePassage.chapter,
+          'start_verse': biblePassage.startVerse,
+          'end_verse': biblePassage.endVerse,
+          'text': biblePassage.text,
+        },
+      if (userText != null)
+        'custom_text': {
+          'name': userText.name,
+          'content': userText.content,
+        },
+    });
+  }
+
+  return {
+    'name': playlist.name,
+    'records': records,
+  };
+}
+
+// stores records in the format of `playlistData` to the playlist, settings of their song lyrics are changed too, it
+// should run in a write transaction, so a failure does not leave the playlist half stored
+void storePlaylistRecords(Ref ref, Playlist playlist, List<dynamic> recordsData) {
+  var nextRecordId = nextId(ref, PlaylistRecord_.id);
+  final records = <PlaylistRecord>[];
+
+  for (final recordData in recordsData) {
+    final userTextData = recordData['custom_text'];
+    final biblePassageData = recordData['bible_verse'];
+    final songLyricData = recordData['song_lyric'];
+
+    records.add(
+      PlaylistRecord(
+        id: nextRecordId++,
+        rank: recordData['rank'],
+        // song lyric might not be downloaded yet
+        songLyric: ToOne(targetId: songLyricData?['id']),
+        userText: ToOne(
+          target: userTextData == null
+              ? null
+              : _storeUserText(ref, UserText(name: userTextData['name'], content: userTextData['content'])),
+        ),
+        biblePassage: ToOne(
+          target: biblePassageData == null
+              ? null
+              : _storeBiblePassage(
+                  ref,
+                  BiblePassage(
+                    book: biblePassageData['book'],
+                    chapter: biblePassageData['chapter'],
+                    startVerse: biblePassageData['start_verse'],
+                    endVerse: biblePassageData['end_verse'],
+                    text: biblePassageData['text'],
+                  ),
+                ),
+        ),
+        playlist: ToOne(target: playlist),
+      ),
+    );
+
+    if (songLyricData?.containsKey('accidentals') ?? false) {
+      final settingsNotifier = ref.read(songLyricSettingsProvider(songLyricData['id']).notifier);
+      if (songLyricData['accidentals'] != null) {
+        settingsNotifier.changeAccidentals(songLyricData['accidentals']);
+      }
+      settingsNotifier.setTransposition(songLyricData['transposition']);
+    }
+  }
+
+  ref.read(appDependenciesProvider).store.box<PlaylistRecord>().putMany(records);
+}
+
 @Riverpod(keepAlive: true)
 Playlist favoritePlaylist(Ref ref) {
   final box = ref.read(appDependenciesProvider).store.box<Playlist>();
@@ -238,10 +355,16 @@ class Playlists extends _$Playlists {
   Playlist addPlaylist(Playlist playlist) {
     final addedPlaylist = playlist.copyWith(id: nextId(ref, Playlist_.id), rank: 0);
 
-    // increase rank of all existing playlists and save them
-    state = [addedPlaylist, for (final playlist in state) playlist.copyWith(rank: playlist.rank + 1)];
+    // increase rank of all existing playlists and save them, they are read from store, as they might have changed since
+    // the state was built, e.g. by sync
+    final playlists = [
+      addedPlaylist,
+      for (final playlist in _storedPlaylists()) playlist.copyWith(rank: playlist.rank + 1),
+    ];
 
-    _store.box<Playlist>().putMany(state);
+    _store.box<Playlist>().putMany(playlists);
+
+    state = playlists;
 
     return addedPlaylist;
   }
@@ -249,99 +372,22 @@ class Playlists extends _$Playlists {
   Playlist acceptPlaylist(Map<String, dynamic> playlistData, String name) {
     return _store.runInTransaction(TxMode.write, () {
       final playlist = addPlaylist(Playlist.empty(name));
-      var nextRecordId = nextId(ref, PlaylistRecord_.id);
-      final playlistRecords = <PlaylistRecord>[];
 
-      for (final playlistRecordData in playlistData['records']) {
-        final userTextData = playlistRecordData['custom_text'];
-        final biblePassageData = playlistRecordData['bible_verse'];
-
-        playlistRecords.add(
-          PlaylistRecord(
-            id: nextRecordId++,
-            rank: playlistRecordData['rank'],
-            // song lyric might not be downloaded yet
-            songLyric: ToOne(targetId: playlistRecordData['song_lyric']?['id']),
-            userText: ToOne(
-              target: userTextData == null
-                  ? null
-                  : _storeUserText(ref, UserText(name: userTextData['name'], content: userTextData['content'])),
-            ),
-            biblePassage: ToOne(
-              target: biblePassageData == null
-                  ? null
-                  : _storeBiblePassage(
-                      ref,
-                      BiblePassage(
-                        book: biblePassageData['book'],
-                        chapter: biblePassageData['chapter'],
-                        startVerse: biblePassageData['start_verse'],
-                        endVerse: biblePassageData['end_verse'],
-                        text: biblePassageData['text'],
-                      ),
-                    ),
-            ),
-            playlist: ToOne(target: playlist),
-          ),
-        );
-
-        if (playlistRecordData['song_lyric']?.containsKey('accidentals') ?? false) {
-          final settingsNotifier = ref.read(songLyricSettingsProvider(playlistRecordData['song_lyric']['id']).notifier);
-          if (playlistRecordData['song_lyric']['accidentals'] != null) {
-            settingsNotifier.changeAccidentals(playlistRecordData['song_lyric']['accidentals']);
-          }
-          settingsNotifier.setTransposition(playlistRecordData['song_lyric']['transposition']);
-        }
-      }
-
-      _store.box<PlaylistRecord>().putMany(playlistRecords);
+      storePlaylistRecords(ref, playlist, playlistData['records']);
 
       return playlist;
     });
   }
 
   // TODO: move this to some better place, it is here just to correspond to `acceptPlaylist` function above
-  Map<String, dynamic> playlistToMap(Playlist playlist) {
-    final records = <Map<String, dynamic>>[];
+  Map<String, dynamic> playlistToMap(Playlist playlist) => playlistData(_store, playlist);
 
-    for (final playlistRecord in playlist.records) {
-      final biblePassage = ref.read(biblePassageProvider(playlistRecord.biblePassage.targetId));
-      final userText = ref.read(userTextProvider(playlistRecord.userText.targetId));
-      final songLyricSettings = ref.read(songLyricSettingsProvider(playlistRecord.songLyric.targetId));
-
-      final record = {
-        'rank': playlistRecord.rank,
-        if (playlistRecord.songLyric.targetId != 0)
-          'song_lyric': {
-            'id': playlistRecord.songLyric.targetId,
-            if (songLyricSettings.id != 0) ...{
-              'accidentals': songLyricSettings.accidentals,
-              'transposition': songLyricSettings.transposition,
-            },
-          },
-        if (biblePassage != null)
-          'bible_verse': {
-            'book': biblePassage.book,
-            'chapter': biblePassage.chapter,
-            'start_verse': biblePassage.startVerse,
-            'end_verse': biblePassage.endVerse,
-            'text': biblePassage.text,
-          },
-        if (userText != null)
-          'custom_text': {
-            'name': userText.name,
-            'content': userText.content,
-          },
-      };
-
-      records.add(record);
-    }
-
-    return {
-      'name': playlist.name,
-      'records': records,
-    };
-  }
+  List<Playlist> _storedPlaylists() => queryStore(
+    ref,
+    condition: Playlist_.id.notEquals(favoritesPlaylistId),
+    orderBy: Playlist_.rank,
+    listen: false,
+  );
 
   void toggleFavorite(SongLyric songLyric) {
     final favoritePlaylistNotifier = ref.read(playlistProvider(favoritesPlaylistId).notifier);
@@ -368,12 +414,14 @@ class Playlists extends _$Playlists {
   }
 
   void reorderPlaylists(int oldIndex, int newIndex) {
-    final playlists = state;
+    final playlists = _storedPlaylists();
 
     playlists.insert(newIndex, playlists.removeAt(oldIndex));
 
-    state = playlists.mapIndexed((index, playlist) => playlist.copyWith(rank: index)).toList();
+    final rankedPlaylists = playlists.mapIndexed((index, playlist) => playlist.copyWith(rank: index)).toList();
 
-    _store.box<Playlist>().putMany(state);
+    _store.box<Playlist>().putMany(rankedPlaylists);
+
+    state = rankedPlaylists;
   }
 }

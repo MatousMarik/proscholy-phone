@@ -58,7 +58,7 @@ final class PlaylistNotifierProvider
   }
 }
 
-String _$playlistNotifierHash() => r'8918c6b85d3bedc7f0b14f0ed45f0d06eebebc78';
+String _$playlistNotifierHash() => r'd4ec5aa606a4af3f560449f22ca5ec76a2fa599a';
 
 final class PlaylistNotifierFamily extends $Family
     with
@@ -179,7 +179,7 @@ final class PlaylistsProvider
   }
 }
 
-String _$playlistsHash() => r'c23763118d9ab82b359163012f4eaa13e62a9bcd';
+String _$playlistsHash() => r'544959a68b58dad1a8c520ed83f6a16ef947c60e';
 
 abstract class _$Playlists extends $Notifier<List<Playlist>> {
   List<Playlist> build();

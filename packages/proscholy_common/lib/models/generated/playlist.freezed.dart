@@ -15,7 +15,7 @@ T _$identity<T>(T value) => value;
 /// @nodoc
 mixin _$Playlist {
 
-@Id(assignable: true) int get id;@Unique(onConflict: ConflictStrategy.fail) String get name; int get rank;@Backlink() ToMany<PlaylistRecord> get records;
+@Id(assignable: true) int get id;@Unique(onConflict: ConflictStrategy.fail) String get name; int get rank;@Backlink() ToMany<PlaylistRecord> get records; String get syncId;
 /// Create a copy of Playlist
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -28,7 +28,7 @@ $PlaylistCopyWith<Playlist> get copyWith => _$PlaylistCopyWithImpl<Playlist>(thi
 
 @override
 String toString() {
-  return 'Playlist(id: $id, name: $name, rank: $rank, records: $records)';
+  return 'Playlist(id: $id, name: $name, rank: $rank, records: $records, syncId: $syncId)';
 }
 
 
@@ -39,7 +39,7 @@ abstract mixin class $PlaylistCopyWith<$Res>  {
   factory $PlaylistCopyWith(Playlist value, $Res Function(Playlist) _then) = _$PlaylistCopyWithImpl;
 @useResult
 $Res call({
-@Id(assignable: true) int id,@Unique(onConflict: ConflictStrategy.fail) String name, int rank,@Backlink() ToMany<PlaylistRecord> records
+@Id(assignable: true) int id,@Unique(onConflict: ConflictStrategy.fail) String name, int rank,@Backlink() ToMany<PlaylistRecord> records, String syncId
 });
 
 
@@ -56,13 +56,14 @@ class _$PlaylistCopyWithImpl<$Res>
 
 /// Create a copy of Playlist
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? name = null,Object? rank = null,Object? records = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? name = null,Object? rank = null,Object? records = null,Object? syncId = null,}) {
   return _then(Playlist(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as int,name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
 as String,rank: null == rank ? _self.rank : rank // ignore: cast_nullable_to_non_nullable
 as int,records: null == records ? _self.records : records // ignore: cast_nullable_to_non_nullable
-as ToMany<PlaylistRecord>,
+as ToMany<PlaylistRecord>,syncId: null == syncId ? _self.syncId : syncId // ignore: cast_nullable_to_non_nullable
+as String,
   ));
 }
 
@@ -144,10 +145,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function(@Id(assignable: true)  int id, @Unique(onConflict: ConflictStrategy.fail)  String name,  int rank, @Backlink()  ToMany<PlaylistRecord> records)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function(@Id(assignable: true)  int id, @Unique(onConflict: ConflictStrategy.fail)  String name,  int rank, @Backlink()  ToMany<PlaylistRecord> records,  String syncId)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _Playlist() when $default != null:
-return $default(_that.id,_that.name,_that.rank,_that.records);case _:
+return $default(_that.id,_that.name,_that.rank,_that.records,_that.syncId);case _:
   return orElse();
 
 }
@@ -165,10 +166,10 @@ return $default(_that.id,_that.name,_that.rank,_that.records);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function(@Id(assignable: true)  int id, @Unique(onConflict: ConflictStrategy.fail)  String name,  int rank, @Backlink()  ToMany<PlaylistRecord> records)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function(@Id(assignable: true)  int id, @Unique(onConflict: ConflictStrategy.fail)  String name,  int rank, @Backlink()  ToMany<PlaylistRecord> records,  String syncId)  $default,) {final _that = this;
 switch (_that) {
 case _Playlist():
-return $default(_that.id,_that.name,_that.rank,_that.records);}
+return $default(_that.id,_that.name,_that.rank,_that.records,_that.syncId);}
 }
 /// A variant of `when` that fallback to returning `null`
 ///
@@ -182,10 +183,10 @@ return $default(_that.id,_that.name,_that.rank,_that.records);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function(@Id(assignable: true)  int id, @Unique(onConflict: ConflictStrategy.fail)  String name,  int rank, @Backlink()  ToMany<PlaylistRecord> records)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function(@Id(assignable: true)  int id, @Unique(onConflict: ConflictStrategy.fail)  String name,  int rank, @Backlink()  ToMany<PlaylistRecord> records,  String syncId)?  $default,) {final _that = this;
 switch (_that) {
 case _Playlist() when $default != null:
-return $default(_that.id,_that.name,_that.rank,_that.records);case _:
+return $default(_that.id,_that.name,_that.rank,_that.records,_that.syncId);case _:
   return null;
 
 }
@@ -197,13 +198,14 @@ return $default(_that.id,_that.name,_that.rank,_that.records);case _:
 
 @Entity(realClass: Playlist)
 class _Playlist extends Playlist {
-  const _Playlist({@Id(assignable: true) required this.id, @Unique(onConflict: ConflictStrategy.fail) required this.name, required this.rank, @Backlink() required this.records}): super._();
+  const _Playlist({@Id(assignable: true) required this.id, @Unique(onConflict: ConflictStrategy.fail) required this.name, required this.rank, @Backlink() required this.records, this.syncId = ''}): super._();
   
 
 @override@Id(assignable: true) final  int id;
 @override@Unique(onConflict: ConflictStrategy.fail) final  String name;
 @override final  int rank;
 @override@Backlink() final  ToMany<PlaylistRecord> records;
+@override@JsonKey() final  String syncId;
 
 /// Create a copy of Playlist
 /// with the given fields replaced by the non-null parameter values.
@@ -217,7 +219,7 @@ _$PlaylistCopyWith<_Playlist> get copyWith => __$PlaylistCopyWithImpl<_Playlist>
 
 @override
 String toString() {
-  return 'Playlist(id: $id, name: $name, rank: $rank, records: $records)';
+  return 'Playlist(id: $id, name: $name, rank: $rank, records: $records, syncId: $syncId)';
 }
 
 
@@ -228,7 +230,7 @@ abstract mixin class _$PlaylistCopyWith<$Res> implements $PlaylistCopyWith<$Res>
   factory _$PlaylistCopyWith(_Playlist value, $Res Function(_Playlist) _then) = __$PlaylistCopyWithImpl;
 @override @useResult
 $Res call({
-@Id(assignable: true) int id,@Unique(onConflict: ConflictStrategy.fail) String name, int rank,@Backlink() ToMany<PlaylistRecord> records
+@Id(assignable: true) int id,@Unique(onConflict: ConflictStrategy.fail) String name, int rank,@Backlink() ToMany<PlaylistRecord> records, String syncId
 });
 
 
@@ -245,13 +247,14 @@ class __$PlaylistCopyWithImpl<$Res>
 
 /// Create a copy of Playlist
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? name = null,Object? rank = null,Object? records = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? name = null,Object? rank = null,Object? records = null,Object? syncId = null,}) {
   return _then(_Playlist(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as int,name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
 as String,rank: null == rank ? _self.rank : rank // ignore: cast_nullable_to_non_nullable
 as int,records: null == records ? _self.records : records // ignore: cast_nullable_to_non_nullable
-as ToMany<PlaylistRecord>,
+as ToMany<PlaylistRecord>,syncId: null == syncId ? _self.syncId : syncId // ignore: cast_nullable_to_non_nullable
+as String,
   ));
 }
 
