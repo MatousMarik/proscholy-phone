@@ -34,7 +34,7 @@ class RemotePlaylist {
   bool get isRemoved => data == null;
 }
 
-// sign in and storage of synced playlists, the app provides it, e.g. with Firebase
+// sign in and storage of synced playlists, the app provides it, e.g. with Google Drive
 abstract class AccountService {
   // methods offered on current platform
   List<SignInMethod> get signInMethods;
@@ -47,14 +47,14 @@ abstract class AccountService {
 
   Future<void> signOut();
 
-  // removes stored playlists and the account
-  Future<void> deleteAccount();
+  // removes stored playlists and signs out
+  Future<void> deleteBackup();
 
   // emits all playlists of the account on every change, first event must reflect the state on server, so playlists
   // are not considered new just because they are not cached on the device yet
   Stream<List<RemotePlaylist>> watchPlaylists(Account account);
 
-  // the change is applied locally right away, returned future completes once it is saved on server
+  // returned future completes once the playlist is saved on server, it fails when it could not be saved
   Future<void> putPlaylist(Account account, RemotePlaylist playlist);
 }
 

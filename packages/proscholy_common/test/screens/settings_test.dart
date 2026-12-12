@@ -69,7 +69,7 @@ void main() {
     expect(container.read(playlistsProvider).map((playlist) => playlist.name), ['Mše']);
   });
 
-  testWidgets('account can be deleted', (tester) async {
+  testWidgets('backup can be deleted', (tester) async {
     final server = FakeServer();
 
     await pumpApp(
@@ -81,7 +81,7 @@ void main() {
     await pumpUntil(tester, () => server.names().isNotEmpty);
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Smazat účet'));
+    await tester.tap(find.text('Smazat zálohu'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Smazat'));
     await tester.pumpAndSettle();

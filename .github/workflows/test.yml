@@ -27,6 +27,8 @@ jobs:
       - run: flutter analyze
       - name: Analyze apps
         run: for app in zps ez ek; do (cd ../../apps/$app && flutter analyze lib) || exit 1; done
+      - name: Test ZPS app
+        run: cd ../../apps/zps && flutter test
 
   test:
     runs-on: ubuntu-latest

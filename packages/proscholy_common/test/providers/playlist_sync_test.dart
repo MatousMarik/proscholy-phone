@@ -199,6 +199,35 @@ void main() {
     expect(second.names(), first.names());
   });
 
+  // e.g. offline, the older version on server must not replace the change
+  test('failed upload is retried', () async {
+    final device = await createDevice();
+    final accountService = device.container.read(accountServiceProvider)! as FakeAccountService;
+
+    device.create('Mše', songLyrics: [1]);
+    await sync();
+
+    accountService.isOffline = true;
+    device.edit('Mše').rename('Ranní mše');
+    await sync();
+
+    expect(device.syncState.error, isNotNull);
+
+    server.refresh();
+    await sync();
+
+    expect(device.names(), contains('Ranní mše'));
+    expect(server.names(), ['Mše', 'Písně s hvězdičkou']);
+
+    accountService.isOffline = false;
+    server.refresh();
+    await sync();
+
+    expect(server.names(), ['Písně s hvězdičkou', 'Ranní mše']);
+    expect(device.names(), ['Písně s hvězdičkou', 'Ranní mše']);
+    expect(device.syncState.error, isNull);
+  });
+
   test('nothing is synced when signed out', () async {
     final device = await createDevice(account: null);
     device.create('Mše', songLyrics: [1]);

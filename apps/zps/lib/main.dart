@@ -10,8 +10,8 @@ import 'package:path/path.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
-import 'package:zpevnik/firebase_account_service.dart';
 import 'package:zpevnik/firebase_options.dart';
+import 'package:zpevnik/google_drive_account_service.dart';
 import 'package:proscholy_common/providers/account.dart';
 import 'package:proscholy_common/providers/app_dependencies.dart';
 import 'package:proscholy_common/providers/playlist_sync.dart';
@@ -65,7 +65,7 @@ Future<void> _start() async {
     ProviderScope(
       overrides: [
         appDependenciesProvider.overrideWithValue(appDependencies),
-        accountServiceProvider.overrideWithValue(FirebaseAccountService()),
+        accountServiceProvider.overrideWithValue(GoogleDriveAccountService(appDependencies.sharedPreferences)),
       ],
       child: MainWidget(initialRoute: initialRoute),
     ),

@@ -41,7 +41,7 @@ final class PlaylistSyncProvider
   }
 }
 
-String _$playlistSyncHash() => r'ba9ce5bc138efe0d3f60d37c0365bd304fa3feac';
+String _$playlistSyncHash() => r'cc644e1b42508b7f2c2e4247a03fdb0696e5b1bc';
 
 abstract class _$PlaylistSync extends $Notifier<PlaylistSyncState> {
   PlaylistSyncState build();

@@ -1,62 +1,68 @@
-# Accounts and playlist sync
+# Playlist backup and sync with Google account
 
-Users of Zpěvník ProScholy.cz can sign in with Google (Android, iOS) or Apple (iOS) in Settings. Their playlists,
-including favorite songs, are then backed up and kept in sync on every device where they are signed in. Signing in is
-optional; without it the app works as before.
+Users of Zpěvník ProScholy.cz can sign in with their Google account in Settings. Their playlists, including favorite
+songs, are then saved to their own Google Drive and kept in sync on every device where they are signed in. Signing in
+is optional; without it the app works as before.
+
+There is no server or database of the app: playlists are stored in the hidden app folder (`appDataFolder`) of the
+user's Google Drive. Only this app can read it, it is not visible in Drive, it counts towards the user's Drive storage,
+and the user can remove it in Drive (Settings → Manage apps) or with "Smazat zálohu" in the app.
 
 ## How it works
 
-- Sign in uses Firebase Authentication of the project `proscholycz`, the same one the apps use for Analytics
-  (`lib/firebase_account_service.dart`).
-- Playlists are stored in Cloud Firestore, one document per playlist (see [Data format](#data-format)).
-- The sync logic itself is in `packages/proscholy_common/lib/providers/playlist_sync.dart` and does not depend on
-  Firebase, the app provides `AccountService` (`packages/proscholy_common/lib/providers/account.dart`). EZ and EK don't
-  provide it, so they don't show accounts.
+- Sign in uses the `google_sign_in` package and asks only for the scope `https://www.googleapis.com/auth/drive.appdata`
+  (`lib/google_drive_account_service.dart`). The app calls Google Drive API v3 directly with the user's token.
+- Every playlist is one file in the app folder (see [Data format](#data-format)). Drive doesn't notify about changes,
+  so the app checks the folder on start, when it comes back to the foreground and every 5 minutes. Listing the files
+  is one request; only files that changed since the last check are downloaded.
+- The sync logic is in `packages/proscholy_common/lib/providers/playlist_sync.dart` and does not depend on Google, the
+  app provides `AccountService` (`packages/proscholy_common/lib/providers/account.dart`). EZ and EK don't provide it,
+  so they don't show the account section.
 - Each playlist has a `syncId` (UUID, `favorites` for favorite songs) that identifies it across devices. The device
-  remembers what it agreed with the server during the last sync of every playlist (hash of the content and
-  `updatedAt`), so it knows whether a playlist changed locally, on server, or both:
+  remembers what it agreed with Drive during the last sync of every playlist (hash of the content and `updatedAt`), so
+  it knows whether a playlist changed locally, in Drive, or both:
   - changed on one side: the change is applied to the other side;
   - removed on one side: it is removed on the other side, unless it was changed there in the meantime;
-  - changed on both sides: the server version is kept and the local one is saved as a copy, `<name> (kopie)`;
+  - changed on both sides: the Drive version is kept and the local one is saved as a copy, `<name> (kopie)`;
   - favorite songs that differ on first sign in are merged.
-- On first sign in on a device, a local playlist with the same name and content as one on server is matched to it
+- An upload counts as done only after Drive confirms it. If it fails (offline, app closed), it is tried again during
+  the next sync, and the older version in Drive never replaces the local change.
+- On first sign in on a device, a local playlist with the same name and content as one in Drive is matched to it
   instead of being duplicated; a different playlist with the same name is renamed to `<name> (2)`.
-- Firestore keeps its own offline cache, so changes made offline are uploaded once the device is online.
-- Signing out keeps playlists on the device. Deleting the account (Settings → Účet → Smazat účet, required by App
-  Store) deletes the playlists on server and the Firebase user, local playlists are kept.
+- Signing out keeps playlists on the device. "Smazat zálohu" deletes the files in Drive and revokes the app's access
+  to the Google account; local playlists are kept.
 
-## Setup in Firebase console
+## Setup in Google Cloud console
 
-These steps need owner access to the Firebase project `proscholycz` and can't be done in code:
+The apps already use the Google Cloud project behind Firebase project `proscholycz`, so its OAuth clients are in
+`android/app/google-services.json` and `ios/Runner/GoogleService-Info.plist`. Someone with access to that project has
+to:
 
-1. **Authentication → Sign-in method**: enable **Google** and **Apple**.
-   For Apple, the App ID `cz.proscholy.id.Zpevnik` must have the *Sign in with Apple* capability in Apple Developer;
-   `ios/Runner/Runner.entitlements` already contains it.
-2. **Project settings → Android app**: add SHA-1 and SHA-256 fingerprints of the upload key (`*.jks` in the root of
-   the repository) and of the Play App Signing key (Play Console → Setup → App integrity). Then download the new
-   `google-services.json` to `android/app/` (it gets an Android OAuth client).
-3. **iOS**: `GoogleService-Info.plist` already contains `CLIENT_ID`, and `ios/Runner/Info.plist` has its
+1. **APIs & Services → Library**: enable **Google Drive API**.
+2. **APIs & Services → OAuth consent screen**: set it up as *External*, add the scope `.../auth/drive.appdata`, and
+   publish the app (while it is in *Testing*, only listed test users can sign in). Google may ask to verify the app's
+   name, logo and privacy policy before it is shown to all users.
+3. **Android**: add SHA-1 fingerprints of the upload key (`*.jks` in the root of the repository) and of the Play App
+   Signing key (Play Console → Setup → App integrity) to the Android app in Firebase project settings, then download
+   the new `google-services.json` to `android/app/`. Google sign-in on Android works only for apps whose signing key is
+   registered.
+4. **iOS**: nothing, `GoogleService-Info.plist` already contains `CLIENT_ID` and `ios/Runner/Info.plist` has its
    `REVERSED_CLIENT_ID` as URL scheme. If the plist is downloaded again and the client changes, update the scheme.
-4. **Firestore Database**: create the database (production mode, region e.g. `eur3`), then deploy the rules from this
-   folder:
+5. Run `flutter pub get` and `pod install` in `ios/` (new pod: GoogleSignIn).
 
-   ```bash
-   firebase deploy --only firestore:rules --project proscholycz
-   ```
-
-5. Run `flutter pub get` and `pod install` in `ios/` (new pods: FirebaseAuth, FirebaseFirestore, GoogleSignIn).
+No database, server or Firebase Authentication is needed.
 
 ## Data format
 
-Path: `users/{uid}/apps/zps/playlists/{syncId}` where `uid` is the Firebase Authentication user id. The `zps`
-segment keeps playlists of EZ/EK apart if they get accounts too, since song lyric ids belong to their databases.
+Files are in `appDataFolder`, named `playlist-<syncId>.json`, with `appProperties`
+`{ "syncId": "<syncId>", "updatedAt": "<ms>", "deleted": "true" | "false" }`, so listing the files tells what changed.
+Content:
 
 ```jsonc
 {
   "schemaVersion": 1,
   "updatedAt": 1765537200000,          // ms since epoch on the device that made the change, identifies the change
-  "serverUpdatedAt": <timestamp>,      // set by server, useful for sorting
-  "deleted": false,                    // true for removed playlist, other fields are then missing
+  "deleted": false,                    // true for removed playlist, name and records are then missing
   "name": "Mše 24. 12.",
   "records": [                         // same format as shared `.proscholy` files
     { "rank": 0, "song_lyric": { "id": 123, "accidentals": 1, "transposition": -2 } },
@@ -69,28 +75,29 @@ segment keeps playlists of EZ/EK apart if they get accounts too, since song lyri
 - `song_lyric.id` is the id of the song lyric on zpevnik.proscholy.cz; `accidentals` and `transposition` are only
   present when the user changed them.
 - `bible_verse.book` is the index into the list of bible books in the app (0 = 1 Mojžíšova).
-- Favorite songs are the document `favorites` named `Písně s hvězdičkou`.
+- Favorite songs are the file of `syncId` `favorites`, named `Písně s hvězdičkou`.
 - Playlist order on a device is not synced.
 
 ### Using the data on the website
 
-The website can sign in with the same Firebase project using the Firebase JS SDK (`signInWithPopup` with
-`GoogleAuthProvider`/`OAuthProvider('apple.com')`, add the website domain to *Authentication → Settings → Authorized
-domains*) and read or write the same documents. A client that writes must:
+The website can use the same files without a server: sign in with Google Identity Services in the browser, ask for the
+`drive.appdata` scope with the web OAuth client of the same Google Cloud project (add the website to its authorized
+JavaScript origins), and call Drive API v3 with the token. The app folder is tied to the Google Cloud project, not to
+one OAuth client, so the website should see the same files as the apps (check this first with a test account). A client that writes must:
 
 - generate a new UUID as `syncId` for a new playlist;
-- write the whole document with a new `updatedAt` on every change (e.g. `Date.now()`, it only has to differ from the
-  previous value);
-- remove a playlist by writing `{ schemaVersion, updatedAt, serverUpdatedAt, deleted: true }`, not by deleting the
-  document, so the apps remove it too;
+- write the whole file with a new `updatedAt` on every change, in the content and in `appProperties` (e.g.
+  `Date.now()`, it only has to differ from the previous value);
+- remove a playlist by writing it with `deleted: true` (and `appProperties.deleted` `"true"`), not by deleting the file,
+  so the apps remove it too;
 - keep `name` unique among the playlists that are not removed.
-
-The rules in `firestore.rules` allow every user to read and write only their own documents.
 
 ## Known limitations
 
-- A failed connection to Firestore (e.g. rules not deployed) stops sync until the app is restarted; the error is
-  shown in Settings.
-- Apple sign-in tokens are not revoked when the account is deleted (Apple recommends it; it needs a Cloud Function
-  calling Apple's revoke endpoint).
-- Sign in with Apple is offered on iOS only.
+- Changes from other devices appear when the app is opened or comes back to the foreground, or within 5 minutes, not
+  instantly.
+- Sign in with Apple is not offered, Apple accounts have no Google Drive. App Store guideline 4.8 asks for an
+  alternative login when an app offers a third-party one; it has an exception for apps that use the login to access
+  the user's content in that service, which is the case here, but App Review decides.
+- Google sign-in and Drive access were not tested on a real device during development, only against a fake Drive API
+  (`test/google_drive_account_service_test.dart`).

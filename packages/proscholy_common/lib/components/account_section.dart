@@ -43,7 +43,7 @@ class _AccountSectionState extends ConsumerState<AccountSection> {
       Padding(
         padding: const EdgeInsets.all(kDefaultPadding),
         child: Text(
-          'Přihlaste se a vaše playlisty se budou zálohovat a synchronizovat mezi všemi vašimi zařízeními.',
+          'Přihlaste se a vaše playlisty se budou zálohovat do vašeho účtu a synchronizovat mezi všemi vašimi zařízeními.',
           style: textTheme.bodySmall,
         ),
       ),
@@ -101,21 +101,21 @@ class _AccountSectionState extends ConsumerState<AccountSection> {
       ),
       const Divider(),
       ListTile(
-        title: Text('Smazat účet', style: textTheme.bodyMedium?.copyWith(color: theme.colorScheme.error)),
+        title: Text('Smazat zálohu', style: textTheme.bodyMedium?.copyWith(color: theme.colorScheme.error)),
         trailing: Icon(Icons.delete_outline, color: theme.colorScheme.error),
-        onTap: _isWorking ? null : _deleteAccount,
+        onTap: _isWorking ? null : _deleteBackup,
         contentPadding: const EdgeInsets.symmetric(horizontal: kDefaultPadding),
       ),
     ];
   }
 
-  Future<void> _deleteAccount() async {
+  Future<void> _deleteBackup() async {
     final result = await showOkCancelAlertDialog(
       context: context,
-      title: 'Smazat účet?',
+      title: 'Smazat zálohu?',
       message:
-          'Účet a všechny zálohované playlisty budou smazány. Playlisty v tomto zařízení zůstanou, ale už se nebudou '
-          'synchronizovat.',
+          'Zálohované playlisty budou smazány z vašeho účtu a aplikace se od něj odpojí. Playlisty v tomto zařízení '
+          'zůstanou.',
       okLabel: 'Smazat',
       cancelLabel: 'Zrušit',
       isDestructiveAction: true,
@@ -123,7 +123,7 @@ class _AccountSectionState extends ConsumerState<AccountSection> {
 
     if (result != OkCancelResult.ok) return;
 
-    await _run(ref.read(playlistSyncProvider.notifier).deleteAccount, 'Smazání účtu se nezdařilo');
+    await _run(ref.read(playlistSyncProvider.notifier).deleteBackup, 'Smazání zálohy se nezdařilo');
   }
 
   Future<void> _run(Future<void> Function() action, String errorTitle) async {

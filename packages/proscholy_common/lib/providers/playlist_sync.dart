@@ -39,8 +39,22 @@ class _Synced {
   // hash of `playlistData`, empty for removed playlist
   final String hash;
   final int updatedAt;
+  // upload that server has not confirmed yet, e.g. the app was closed or offline, `base` is what was agreed before it
+  final bool isPending;
+  final _Synced? base;
 
-  const _Synced(this.hash, this.updatedAt);
+  const _Synced(this.hash, this.updatedAt, {this.isPending = false, this.base});
+
+  _Synced get confirmed => _Synced(hash, updatedAt);
+
+  List<Object?> toJson() => [hash, updatedAt, isPending, base?.hash, base?.updatedAt];
+
+  factory _Synced.fromJson(List<dynamic> json) => _Synced(
+    json[0],
+    json[1],
+    isPending: json.length > 2 && json[2] == true,
+    base: json.length > 4 && json[3] != null ? _Synced(json[3], json[4]) : null,
+  );
 }
 
 // keeps playlists of signed in user in sync with the server
@@ -56,7 +70,10 @@ class PlaylistSync extends _$PlaylistSync {
   bool _isReconciling = false;
   bool _isPaused = false;
   bool _hasPendingReconcile = false;
-  int _pendingPuts = 0;
+  // sync ids of playlists that are being uploaded, they are skipped until server answers
+  final _uploading = <String>{};
+  // changes with every sign in and sign out, so answers to uploads of previous account are ignored
+  int _session = 0;
 
   @override
   PlaylistSyncState build() {
@@ -64,7 +81,8 @@ class PlaylistSync extends _$PlaylistSync {
     final account = ref.watch(accountProvider).value;
 
     _remotePlaylists = null;
-    _pendingPuts = 0;
+    _uploading.clear();
+    _session++;
     _debounceTimer?.cancel();
 
     if (accountService == null || account == null) return const PlaylistSyncState();
@@ -99,8 +117,8 @@ class PlaylistSync extends _$PlaylistSync {
     return const PlaylistSyncState(isEnabled: true, isSyncing: true);
   }
 
-  // deletes the account with its playlists on server, local playlists are kept
-  Future<void> deleteAccount() async {
+  // deletes synced playlists on server and signs out, local playlists are kept
+  Future<void> deleteBackup() async {
     final accountService = ref.read(accountServiceProvider);
     final account = ref.read(accountProvider).value;
 
@@ -110,9 +128,9 @@ class PlaylistSync extends _$PlaylistSync {
     _isPaused = true;
 
     try {
-      await accountService.deleteAccount();
+      await accountService.deleteBackup();
 
-      // playlists are merged as on the first sign in, if the user creates the account again
+      // playlists are merged as on the first sign in, if the user signs in again
       await ref.read(appDependenciesProvider).sharedPreferences.remove(_syncedKey(account));
     } finally {
       _isPaused = false;
@@ -137,15 +155,13 @@ class PlaylistSync extends _$PlaylistSync {
     _isReconciling = true;
 
     try {
-      final puts = reconcile(_remotePlaylists!, account);
+      final puts = reconcile(_remotePlaylists!, account, uploading: _uploading);
 
       for (final put in puts) {
-        // remote playlists are updated right away, so next reconciliation sees the change even before server does
-        _remotePlaylists![put.syncId] = put;
         _put(accountService, account, put);
       }
 
-      if (_pendingPuts == 0) _synced();
+      if (_uploading.isEmpty) _synced();
     } catch (error, stackTrace) {
       debugPrintStack(stackTrace: stackTrace, label: '$error');
       state = PlaylistSyncState(isEnabled: true, lastSyncedAt: state.lastSyncedAt, error: error);
@@ -160,17 +176,36 @@ class PlaylistSync extends _$PlaylistSync {
   }
 
   void _put(AccountService accountService, Account account, RemotePlaylist playlist) {
-    _pendingPuts++;
+    final session = _session;
+
+    _uploading.add(playlist.syncId);
     state = PlaylistSyncState(isEnabled: true, isSyncing: true, lastSyncedAt: state.lastSyncedAt);
 
     accountService
         .putPlaylist(account, playlist)
         .then(
           (_) {
-            if (--_pendingPuts == 0) _synced();
+            // account changed in the meantime
+            if (session != _session) return;
+
+            _uploading.remove(playlist.syncId);
+            _remotePlaylists?[playlist.syncId] = playlist;
+
+            final synced = _readSynced(account);
+
+            if (synced[playlist.syncId]?.updatedAt == playlist.updatedAt) {
+              synced[playlist.syncId] = synced[playlist.syncId]!.confirmed;
+              _writeSynced(account, synced);
+            }
+
+            // playlist might have changed during upload
+            if (_uploading.isEmpty) _scheduleReconcile(accountService, account);
           },
           onError: (Object error) {
-            _pendingPuts--;
+            if (session != _session) return;
+
+            // upload stays pending, so it is retried during next reconciliation
+            _uploading.remove(playlist.syncId);
             state = PlaylistSyncState(isEnabled: true, lastSyncedAt: state.lastSyncedAt, error: error);
           },
         );
@@ -180,9 +215,27 @@ class PlaylistSync extends _$PlaylistSync {
 
   // applies remote changes to local playlists and returns local changes that should be sent to server
   @visibleForTesting
-  List<RemotePlaylist> reconcile(Map<String, RemotePlaylist> remotePlaylists, Account account) {
+  List<RemotePlaylist> reconcile(
+    Map<String, RemotePlaylist> remotePlaylists,
+    Account account, {
+    Set<String> uploading = const {},
+  }) {
     final synced = _readSynced(account);
     final puts = <RemotePlaylist>[];
+
+    // upload that is not on server is forgotten, so what was agreed before it decides what to do
+    for (final MapEntry(key: syncId, value: entry) in [...synced.entries]) {
+      if (!entry.isPending || uploading.contains(syncId)) continue;
+
+      if (remotePlaylists[syncId]?.updatedAt == entry.updatedAt) {
+        synced[syncId] = entry.confirmed;
+      } else if (entry.base == null) {
+        synced.remove(syncId);
+      } else {
+        synced[syncId] = entry.base!;
+      }
+    }
+
     var now = DateTime.now().millisecondsSinceEpoch;
 
     // each put gets unique time, as it identifies the change
@@ -192,7 +245,7 @@ class PlaylistSync extends _$PlaylistSync {
       final put = RemotePlaylist(syncId: syncId, data: data, updatedAt: nextUpdatedAt());
 
       puts.add(put);
-      synced[syncId] = _Synced(_hash(data), put.updatedAt);
+      synced[syncId] = _Synced(_hash(data), put.updatedAt, isPending: true, base: synced[syncId]);
     }
 
     void agree(RemotePlaylist remotePlaylist) =>
@@ -204,6 +257,8 @@ class PlaylistSync extends _$PlaylistSync {
       final localPlaylists = {for (final playlist in _store.box<Playlist>().getAll()) playlist.syncId: playlist};
 
       for (final syncId in {...localPlaylists.keys, ...remotePlaylists.keys}) {
+        if (uploading.contains(syncId)) continue;
+
         final localPlaylist = localPlaylists[syncId];
         final remotePlaylist = remotePlaylists[syncId];
         final lastSynced = synced[syncId];
@@ -385,7 +440,7 @@ class PlaylistSync extends _$PlaylistSync {
 
     return {
       for (final MapEntry(:key, :value) in (jsonDecode(json) as Map<String, dynamic>).entries)
-        key: _Synced(value[0], value[1]),
+        key: _Synced.fromJson(value),
     };
   }
 
@@ -396,7 +451,7 @@ class PlaylistSync extends _$PlaylistSync {
         .setString(
           _syncedKey(account),
           jsonEncode({
-            for (final MapEntry(:key, :value) in synced.entries) key: [value.hash, value.updatedAt],
+            for (final MapEntry(:key, :value) in synced.entries) key: value.toJson(),
           }),
         );
   }

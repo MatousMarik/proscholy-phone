@@ -9,6 +9,9 @@ class FakeServer {
   final playlists = <String, Map<String, RemotePlaylist>>{};
   final _changes = StreamController<void>.broadcast();
 
+  // devices get current playlists, as when they check server again
+  void refresh() => _changes.add(null);
+
   List<RemotePlaylist> playlistsOf(Account account) => [...?playlists[account.id]?.values];
 
   RemotePlaylist? playlist(String syncId) => playlists[testAccount.id]?[syncId];
@@ -45,8 +48,11 @@ class FakeAccountService implements AccountService {
   @override
   Future<void> signOut() async => _accountChanges.add(_current = null);
 
+  // fails every upload when true, e.g. offline
+  bool isOffline = false;
+
   @override
-  Future<void> deleteAccount() async {
+  Future<void> deleteBackup() async {
     server.playlists.remove(_current!.id);
     await signOut();
   }
@@ -59,6 +65,8 @@ class FakeAccountService implements AccountService {
 
   @override
   Future<void> putPlaylist(Account account, RemotePlaylist playlist) async {
+    if (isOffline) throw Exception('offline');
+
     server.playlists.putIfAbsent(account.id, () => {})[playlist.syncId] = playlist;
     server._changes.add(null);
   }
