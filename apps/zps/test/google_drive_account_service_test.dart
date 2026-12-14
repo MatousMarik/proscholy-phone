@@ -1,16 +1,21 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:google_sign_in_platform_interface/google_sign_in_platform_interface.dart';
 import 'package:proscholy_common/providers/account.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:zpevnik/google_drive_account_service.dart';
 
 import 'fake_drive.dart';
+import 'fake_google_sign_in.dart';
 
 const _account = Account(id: 'user');
 
 void main() {
   late FakeDrive drive;
+  late FakeGoogleSignIn googleSignIn;
+  late SharedPreferences sharedPreferences;
   late GoogleDriveAccountService service;
 
   RemotePlaylist playlist(String syncId, String name, int updatedAt) => RemotePlaylist(
@@ -34,8 +39,10 @@ void main() {
     SharedPreferences.setMockInitialValues({});
 
     drive = FakeDrive();
+    GoogleSignInPlatform.instance = googleSignIn = FakeGoogleSignIn();
+    sharedPreferences = await SharedPreferences.getInstance();
     service = GoogleDriveAccountService(
-      await SharedPreferences.getInstance(),
+      sharedPreferences,
       client: drive.client,
       accessToken: () async => drive.validToken,
     );
@@ -143,5 +150,68 @@ void main() {
     await service.putPlaylist(_account, playlist('a', 'Mše', 2));
 
     expect((await load()).single.updatedAt, 2);
+  });
+
+  test('listing that started before an upload finished does not bring back the previous version', () async {
+    await service.putPlaylist(_account, playlist('a', 'Mše', 1));
+
+    // Drive lists the files before the upload, but answers after it
+    drive.listingGate = Completer();
+    final playlists = load();
+
+    while (drive.listingCount == 0) {
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    await service.putPlaylist(_account, playlist('a', 'Ranní mše', 2));
+    drive.listingGate!.complete();
+
+    final [loaded] = await playlists;
+
+    expect(loaded.updatedAt, 2);
+    expect(loaded.data!['name'], 'Ranní mše');
+  });
+
+  test('deleting backup removes all files of the app, also of uploads that were running', () async {
+    await service.putPlaylist(_account, playlist('a', 'Mše', 1));
+    // the same playlist created from other device at the same time, and a file that is not a playlist
+    drive.files['other'] = (appProperties: {'syncId': 'a', 'updatedAt': '0', 'deleted': 'false'}, content: '{}');
+    drive.files['unknown'] = (appProperties: <String, dynamic>{}, content: '{}');
+
+    final upload = service.putPlaylist(_account, playlist('b', 'Svatba', 2));
+
+    await service.deleteBackup();
+    await upload;
+
+    expect(drive.files, isEmpty);
+    expect(googleSignIn.disconnectCount, 1);
+  });
+
+  test('user who signs in and allows access to Drive is signed in', () async {
+    final account = await service.signIn(SignInMethod.google);
+
+    expect(account?.email, 'user@example.com');
+    expect(sharedPreferences.getBool('google_drive_signed_in'), isTrue);
+  });
+
+  test('user who declines access to Drive stays signed out', () async {
+    final accounts = <Account?>[];
+
+    service.accountChanges().listen(accounts.add);
+    googleSignIn.allowsDrive = false;
+
+    expect(await service.signIn(SignInMethod.google), isNull);
+    await pumpEventQueue();
+
+    expect(accounts, [null]);
+    expect(googleSignIn.signOutCount, 1);
+    expect(sharedPreferences.getBool('google_drive_signed_in'), isNull);
+  });
+
+  test('failed initialization of Google sign in is tried again', () async {
+    googleSignIn.failingInitializations = 1;
+
+    await expectLater(service.signIn(SignInMethod.google), throwsA(isA<GoogleSignInException>()));
+    expect((await service.signIn(SignInMethod.google))?.id, 'user');
   });
 }

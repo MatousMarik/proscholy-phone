@@ -65,15 +65,16 @@ Content:
   "deleted": false,                    // true for removed playlist, name and records are then missing
   "name": "Mše 24. 12.",
   "records": [                         // same format as shared `.proscholy` files
-    { "rank": 0, "song_lyric": { "id": 123, "accidentals": 1, "transposition": -2 } },
+    { "rank": 0, "song_lyric": { "id": 123 } },
     { "rank": 1, "custom_text": { "name": "Ohlášky", "content": "<quill delta json>" } },
     { "rank": 2, "bible_verse": { "book": 18, "chapter": 23, "start_verse": 1, "end_verse": 6, "text": "…" } }
   ]
 }
 ```
 
-- `song_lyric.id` is the id of the song lyric on zpevnik.proscholy.cz; `accidentals` and `transposition` are only
-  present when the user changed them.
+- `song_lyric.id` is the id of the song lyric on zpevnik.proscholy.cz. Unlike shared files, synced playlists have no
+  `accidentals` and `transposition`: they are settings of the song lyric on the device, not of the playlist, so a
+  change of them would change every playlist with the song lyric.
 - `bible_verse.book` is the index into the list of bible books in the app (0 = 1 Mojžíšova).
 - Favorite songs are the file of `syncId` `favorites`, named `Písně s hvězdičkou`.
 - Playlist order on a device is not synced.

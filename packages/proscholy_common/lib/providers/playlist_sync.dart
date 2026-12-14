@@ -8,7 +8,6 @@ import 'package:proscholy_common/models/bible_passage.dart';
 import 'package:proscholy_common/models/generated/objectbox.g.dart';
 import 'package:proscholy_common/models/playlist.dart';
 import 'package:proscholy_common/models/playlist_record.dart';
-import 'package:proscholy_common/models/settings.dart';
 import 'package:proscholy_common/models/user_text.dart';
 import 'package:proscholy_common/providers/account.dart';
 import 'package:proscholy_common/providers/app_dependencies.dart';
@@ -36,7 +35,7 @@ class PlaylistSyncState {
 
 // what this device and server agreed on during the last sync of a playlist
 class _Synced {
-  // hash of `playlistData`, empty for removed playlist
+  // hash of `playlistData` without settings of song lyrics, empty for removed playlist
   final String hash;
   final int updatedAt;
   // upload that server has not confirmed yet, e.g. the app was closed or offline, `base` is what was agreed before it
@@ -101,7 +100,6 @@ class PlaylistSync extends _$PlaylistSync {
         _store.box<PlaylistRecord>().query().watch(),
         _store.box<UserText>().query().watch(),
         _store.box<BiblePassage>().query().watch(),
-        _store.box<SongLyricSettingsModel>().query().watch(),
       ])
         stream.listen((_) => _scheduleReconcile(accountService, account)),
     ];
@@ -252,6 +250,8 @@ class PlaylistSync extends _$PlaylistSync {
         synced[remotePlaylist.syncId] = _Synced(_hash(remotePlaylist.data), remotePlaylist.updatedAt);
 
     _store.runInTransaction(TxMode.write, () {
+      // favorites playlist is created on first use, it must exist, so favorites from server are stored to it
+      ref.read(favoritePlaylistProvider);
       _assignSyncIds(remotePlaylists);
 
       final localPlaylists = {for (final playlist in _store.box<Playlist>().getAll()) playlist.syncId: playlist};
@@ -263,7 +263,7 @@ class PlaylistSync extends _$PlaylistSync {
         final remotePlaylist = remotePlaylists[syncId];
         final lastSynced = synced[syncId];
 
-        final localData = localPlaylist == null ? null : playlistData(_store, localPlaylist);
+        final localData = localPlaylist == null ? null : _syncedData(localPlaylist);
         final localHash = _hash(localData);
 
         // never synced or removed on server without leaving a removed playlist, e.g. by hand in console
@@ -319,7 +319,7 @@ class PlaylistSync extends _$PlaylistSync {
           storePlaylistRecords(ref, copy, localData!['records']);
           _storeRemote(remotePlaylist, localPlaylist);
           agree(remotePlaylist);
-          upload(copy.syncId, playlistData(_store, copy));
+          upload(copy.syncId, _syncedData(copy));
         }
       }
     });
@@ -346,7 +346,7 @@ class PlaylistSync extends _$PlaylistSync {
         continue;
       }
 
-      final localHash = _hash(playlistData(_store, playlist));
+      final localHash = _hash(_syncedData(playlist));
       final samePlaylist = remoteOnlyPlaylists.firstWhereOrNull(
         (remotePlaylist) => _hash(remotePlaylist.data) == localHash,
       );
@@ -362,6 +362,8 @@ class PlaylistSync extends _$PlaylistSync {
       }
     }
   }
+
+  Map<String, dynamic> _syncedData(Playlist playlist) => playlistData(_store, playlist, withSongLyricSettings: false);
 
   // creates or replaces local playlist with the remote one
   void _storeRemote(RemotePlaylist remotePlaylist, Playlist? localPlaylist) {

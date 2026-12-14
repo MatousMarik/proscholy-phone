@@ -80,8 +80,9 @@ issue fails) and runs tests for every target. Format only handwritten files, gen
   `accountServiceProvider` with its `AccountService` (ZPS signs in with Google and stores playlists in the user's
   Google Drive, see `../../apps/zps/ACCOUNTS.md`); it is null in EZ, EK and tests, which hides the account section in
   settings. Playlists are synced as a whole by their `syncId` in the format of shared `.proscholy` files
-  (`playlistData`). An upload stays pending until the server confirms it. Code that writes playlists must read them
-  from store, not from a cached provider state, because sync changes them in the background.
+  (`playlistData`), without settings of song lyrics, which all playlists share. An upload stays pending until the
+  server confirms it. Code that writes playlists must read them from store, not from a cached provider state, because
+  sync changes them in the background.
 
 ## Rules that are easy to break
 

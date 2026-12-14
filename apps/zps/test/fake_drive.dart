@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -14,6 +15,9 @@ class FakeDrive {
   final requests = <String>[];
   var validToken = 'token';
   var isFailing = false;
+  // listings answer once it completes, with files as they were when they were requested
+  Completer<void>? listingGate;
+  var listingCount = 0;
   var _nextId = 0;
 
   late final client = MockClient(_handle);
@@ -37,18 +41,19 @@ class FakeDrive {
       final start = int.parse(request.url.queryParameters['pageToken'] ?? '0');
       final end = start + 2;
 
-      return http.Response.bytes(
-        utf8.encode(
-          jsonEncode({
-            'files': [
-              for (final id in ids.skip(start).take(2)) {'id': id, 'appProperties': files[id]!.appProperties},
-            ],
-            if (end < ids.length) 'nextPageToken': '$end',
-          }),
-        ),
-        200,
-        headers: _json,
+      final body = utf8.encode(
+        jsonEncode({
+          'files': [
+            for (final id in ids.skip(start).take(2)) {'id': id, 'appProperties': files[id]!.appProperties},
+          ],
+          if (end < ids.length) 'nextPageToken': '$end',
+        }),
       );
+
+      listingCount++;
+      await listingGate?.future;
+
+      return http.Response.bytes(body, 200, headers: _json);
     }
 
     final id = path.split('/').last;

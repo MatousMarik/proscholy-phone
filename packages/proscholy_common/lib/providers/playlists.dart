@@ -41,7 +41,8 @@ class PlaylistNotifier extends _$PlaylistNotifier {
   }
 
   Playlist rename(String name) {
-    final renamedPlaylist = state!.copyWith(name: name);
+    // read from store, state might not have other changes yet, e.g. sync id assigned by sync
+    final renamedPlaylist = _store.box<Playlist>().get(id)!.copyWith(name: name);
 
     _store.box<Playlist>().put(renamedPlaylist);
 
@@ -224,8 +225,10 @@ void removePlaylistRecords(Store store, List<PlaylistRecord> records) {
   });
 }
 
-// playlist in the format of shared `.proscholy` files, synced playlists use it too
-Map<String, dynamic> playlistData(Store store, Playlist playlist) {
+// playlist in the format of shared `.proscholy` files, synced playlists use it too, but without settings of song lyrics
+// (accidentals and transposition), they are shared by all playlists, so a change of them would change all playlists with
+// the song lyric
+Map<String, dynamic> playlistData(Store store, Playlist playlist, {bool withSongLyricSettings = true}) {
   final records = <Map<String, dynamic>>[];
 
   for (final playlistRecord in playlistRecords(store, playlist.id)) {
@@ -235,7 +238,7 @@ Map<String, dynamic> playlistData(Store store, Playlist playlist) {
 
     SongLyricSettingsModel? songLyricSettings;
 
-    if (songLyricId != 0) {
+    if (songLyricId != 0 && withSongLyricSettings) {
       final query = store
           .box<SongLyricSettingsModel>()
           .query(SongLyricSettingsModel_.songLyric.equals(songLyricId))

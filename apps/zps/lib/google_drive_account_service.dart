@@ -45,6 +45,10 @@ class GoogleDriveAccountService implements AccountService {
   final _files = <String, _PlaylistFile>{};
   // uploads run one after another, so a new playlist is not created twice
   Future<void> _uploads = Future.value();
+  // number of finished uploads, and the number of the last upload of every playlist by its sync id, so a listing that
+  // started before an upload finished doesn't bring back the previous version of the playlist
+  int _uploadCount = 0;
+  final _uploadNumbers = <String, int>{};
 
   GoogleDriveAccountService(
     this._sharedPreferences, {
@@ -68,21 +72,26 @@ class GoogleDriveAccountService implements AccountService {
   Future<Account?> signIn(SignInMethod method) async {
     await _initialize();
 
+    GoogleSignInAccount? user;
+
     try {
-      final user = await GoogleSignIn.instance.authenticate(scopeHint: const [_driveAppDataScope]);
+      user = await GoogleSignIn.instance.authenticate(scopeHint: const [_driveAppDataScope]);
 
       // access to Drive is a separate consent on some platforms
       await user.authorizationClient.authorizeScopes(const [_driveAppDataScope]);
+    } catch (error) {
+      // user who didn't allow access to Drive stays signed out, sync wouldn't work
+      if (user != null) await GoogleSignIn.instance.signOut().catchError((_) {});
 
-      await _sharedPreferences.setBool(_signedInKey, true);
-      _changeUser(user);
-
-      return _account(user);
-    } on GoogleSignInException catch (error) {
-      if (error.code == GoogleSignInExceptionCode.canceled) return null;
+      if (error is GoogleSignInException && error.code == GoogleSignInExceptionCode.canceled) return null;
 
       rethrow;
     }
+
+    await _sharedPreferences.setBool(_signedInKey, true);
+    _changeUser(user);
+
+    return _account(user);
   }
 
   @override
@@ -98,8 +107,12 @@ class GoogleDriveAccountService implements AccountService {
   Future<void> deleteBackup() async {
     await _initialize();
 
-    for (final file in await _listFiles()) {
-      await _request('DELETE', Uri.parse('$_filesUrl/${file.id}'));
+    // uploads that already started would create files after they are deleted
+    await _uploads;
+
+    // all files of the app, also older files of a playlist that was created twice
+    for (final id in await _listFileIds()) {
+      await _request('DELETE', Uri.parse('$_filesUrl/$id'));
     }
 
     // also revokes access of the app to Google Drive of the user
@@ -157,28 +170,37 @@ class GoogleDriveAccountService implements AccountService {
     return upload;
   }
 
+  // initialization that failed, e.g. offline, is tried again next time
   Future<void> _initialize() {
-    return _initialization ??= () async {
-      // client ids are read from `google-services.json` and `GoogleService-Info.plist`
-      await GoogleSignIn.instance.initialize();
+    return _initialization ??= _initializeGoogleSignIn().onError((error, stackTrace) {
+      _initialization = null;
 
-      GoogleSignIn.instance.authenticationEvents.listen(
-        (event) => switch (event) {
-          GoogleSignInAuthenticationEventSignIn(:final user) => _changeUser(user),
-          GoogleSignInAuthenticationEventSignOut() => _changeUser(null),
-        },
-        onError: (_) {},
-      );
+      Error.throwWithStackTrace(error!, stackTrace);
+    });
+  }
 
-      // previous sign in is restored without asking, only if the user signed in before
-      if (_sharedPreferences.getBool(_signedInKey) ?? false) {
-        try {
-          _user = await GoogleSignIn.instance.attemptLightweightAuthentication();
-        } catch (_) {
-          // e.g. offline, user stays signed out until next start
-        }
+  Future<void> _initializeGoogleSignIn() async {
+    // client ids are read from `google-services.json` and `GoogleService-Info.plist`
+    await GoogleSignIn.instance.initialize();
+
+    GoogleSignIn.instance.authenticationEvents.listen((event) {
+      switch (event) {
+        // during sign in, the user is changed only once access to Drive is allowed
+        case GoogleSignInAuthenticationEventSignIn(:final user):
+          if (_sharedPreferences.getBool(_signedInKey) ?? false) _changeUser(user);
+        case GoogleSignInAuthenticationEventSignOut():
+          _changeUser(null);
       }
-    }();
+    }, onError: (_) {});
+
+    // previous sign in is restored without asking, only if the user signed in before
+    if (_sharedPreferences.getBool(_signedInKey) ?? false) {
+      try {
+        _user = await GoogleSignIn.instance.attemptLightweightAuthentication();
+      } catch (_) {
+        // e.g. offline, user stays signed out until next start
+      }
+    }
   }
 
   void _changeUser(GoogleSignInAccount? user) {
@@ -186,6 +208,7 @@ class GoogleDriveAccountService implements AccountService {
 
     _user = user;
     _files.clear();
+    _uploadNumbers.clear();
     _accountChanges.add(_account(user));
   }
 
@@ -196,7 +219,18 @@ class GoogleDriveAccountService implements AccountService {
   }
 
   Future<List<RemotePlaylist>> _loadPlaylists() async {
-    final files = await _listFiles();
+    final uploadCount = _uploadCount;
+    // playlists uploaded during the listing, the listing might have their previous version, so the uploaded one is used
+    final uploadedSyncIds = <String>{};
+    final files = [
+      for (final file in await _listFiles())
+        if ((_uploadNumbers[file.syncId] ?? 0) <= uploadCount) file,
+    ];
+
+    for (final MapEntry(key: syncId, value: number) in _uploadNumbers.entries) {
+      if (number > uploadCount) uploadedSyncIds.add(syncId);
+    }
+
     final playlists = <RemotePlaylist>[];
 
     // files whose content changed since the last listing are downloaded again
@@ -219,17 +253,39 @@ class GoogleDriveAccountService implements AccountService {
       file.data ??= _files[file.syncId]?.data;
       _files[file.syncId] = file;
 
-      playlists.add(
-        RemotePlaylist(syncId: file.syncId, data: file.isRemoved ? null : file.data, updatedAt: file.updatedAt),
-      );
+      playlists.add(_remotePlaylist(file));
+    }
+
+    for (final syncId in uploadedSyncIds) {
+      playlists.add(_remotePlaylist(_files[syncId]!));
     }
 
     return playlists;
   }
 
+  RemotePlaylist _remotePlaylist(_PlaylistFile file) {
+    return RemotePlaylist(syncId: file.syncId, data: file.isRemoved ? null : file.data, updatedAt: file.updatedAt);
+  }
+
   // only the latest file of every playlist, in case one was created twice, e.g. from two devices at once
   Future<List<_PlaylistFile>> _listFiles() async {
     final files = <String, _PlaylistFile>{};
+
+    for (final fileJson in await _listFilesJson()) {
+      final file = _PlaylistFile.fromJson(fileJson);
+
+      if (file == null) continue;
+
+      if ((files[file.syncId]?.updatedAt ?? -1) < file.updatedAt) files[file.syncId] = file;
+    }
+
+    return files.values.toList();
+  }
+
+  Future<List<String>> _listFileIds() async => [for (final fileJson in await _listFilesJson()) fileJson['id']];
+
+  Future<List<Map<String, dynamic>>> _listFilesJson() async {
+    final files = <Map<String, dynamic>>[];
     String? pageToken;
 
     do {
@@ -246,18 +302,12 @@ class GoogleDriveAccountService implements AccountService {
       );
       final json = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
 
-      for (final fileJson in json['files'] as List) {
-        final file = _PlaylistFile.fromJson(fileJson);
-
-        if (file == null) continue;
-
-        if ((files[file.syncId]?.updatedAt ?? -1) < file.updatedAt) files[file.syncId] = file;
-      }
+      files.addAll([for (final fileJson in json['files'] as List) fileJson as Map<String, dynamic>]);
 
       pageToken = json['nextPageToken'];
     } while (pageToken != null);
 
-    return files.values.toList();
+    return files;
   }
 
   Future<void> _upload(RemotePlaylist playlist) async {
@@ -309,6 +359,7 @@ class GoogleDriveAccountService implements AccountService {
       updatedAt: playlist.updatedAt,
       isRemoved: playlist.isRemoved,
     )..data = playlist.data;
+    _uploadNumbers[playlist.syncId] = ++_uploadCount;
   }
 
   Future<http.Response> _request(String method, Uri url, {String? body, String? contentType}) async {

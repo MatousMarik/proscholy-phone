@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:proscholy_common/models/generated/objectbox.g.dart';
 import 'package:proscholy_common/models/playlist.dart';
+import 'package:proscholy_common/models/settings.dart';
 import 'package:proscholy_common/models/song_lyric.dart';
 import 'package:proscholy_common/models/user_text.dart';
 import 'package:proscholy_common/models/utils.dart';
@@ -9,6 +10,7 @@ import 'package:proscholy_common/providers/account.dart';
 import 'package:proscholy_common/providers/app_dependencies.dart';
 import 'package:proscholy_common/providers/playlist_sync.dart';
 import 'package:proscholy_common/providers/playlists.dart';
+import 'package:proscholy_common/providers/settings.dart';
 import 'package:proscholy_common/utils/data.dart';
 
 import '../fake_account_service.dart';
@@ -54,7 +56,8 @@ class _Device {
 void main() {
   late FakeServer server;
 
-  Future<_Device> createDevice({Account? account = testAccount}) async {
+  // `showsPlaylists` false: nothing showed playlists yet, so favorites playlist doesn't exist
+  Future<_Device> createDevice({Account? account = testAccount, bool showsPlaylists = true}) async {
     final appDependencies = await createAppDependencies();
     final data = readTestData();
 
@@ -66,7 +69,7 @@ void main() {
       overrides: [accountServiceProvider.overrideWithValue(FakeAccountService(server, account: account))],
     );
 
-    container.listen(playlistsProvider, (_, _) {});
+    if (showsPlaylists) container.listen(playlistsProvider, (_, _) {});
     container.listen(playlistSyncProvider, (_, _) {});
 
     return _Device(container);
@@ -249,5 +252,50 @@ void main() {
 
     expect(device.playlistNamed('Mše 2').syncId, isNot(device.playlistNamed('Mše').syncId));
     expect(server.names(), ['Mše', 'Mše 2', 'Písně s hvězdičkou']);
+  });
+
+  test('favorites from server are stored to favorites of new device', () async {
+    final first = await createDevice();
+    first.playlists.toggleFavorite(first.songLyric(1));
+    await sync();
+
+    final second = await createDevice(showsPlaylists: false);
+    await sync();
+
+    expect(second.names(), ['Písně s hvězdičkou']);
+    expect(second.store.box<Playlist>().get(favoritesPlaylistId)!.syncId, favoritesSyncId);
+    expect(second.records('Písně s hvězdičkou'), first.records('Písně s hvězdičkou'));
+  });
+
+  // they are shared by all playlists with the song lyric, so its playlists would change with them
+  test('settings of song lyrics are not synced', () async {
+    final device = await createDevice();
+    device.create('Mše', songLyrics: [1]);
+    await sync();
+
+    final syncId = device.playlistNamed('Mše').syncId;
+    final updatedAt = server.playlist(syncId)!.updatedAt;
+
+    device.container.read(songLyricSettingsProvider(1).notifier).changeTransposition(2);
+    await sync();
+
+    expect(device.store.box<SongLyricSettingsModel>().getAll().single.transposition, 2);
+    expect(server.playlist(syncId)!.updatedAt, updatedAt);
+    expect(server.playlist(syncId)!.data!['records'][0]['song_lyric'], {'id': 1});
+  });
+
+  test('rename keeps sync id assigned after the playlist was loaded', () async {
+    final device = await createDevice(account: null);
+    final playlist = device.create('Mše');
+    final box = device.store.box<Playlist>();
+
+    device.container.listen(playlistProvider(playlist.id), (_, _) {});
+
+    // e.g. sync assigned it just now, the provider doesn't have it yet
+    box.put(box.get(playlist.id)!.copyWith(syncId: 'mse'));
+    device.container.read(playlistProvider(playlist.id).notifier).rename('Ranní mše');
+
+    expect(box.get(playlist.id)!.name, 'Ranní mše');
+    expect(box.get(playlist.id)!.syncId, 'mse');
   });
 }
