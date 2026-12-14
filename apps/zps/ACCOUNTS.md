@@ -99,5 +99,23 @@ one OAuth client, so the website should see the same files as the apps (check th
 - Sign in with Apple is not offered, Apple accounts have no Google Drive. App Store guideline 4.8 asks for an
   alternative login when an app offers a third-party one; it has an exception for apps that use the login to access
   the user's content in that service, which is the case here, but App Review decides.
-- Google sign-in and Drive access were not tested on a real device during development, only against a fake Drive API
-  (`test/google_drive_account_service_test.dart`).
+- Google sign-in was not tested on a real device during development. Drive storage and sync were tested against a fake
+  Drive API (`test/google_drive_account_service_test.dart`, `test/playlist_sync_test.dart`, they run in CI) and once
+  against real Google Drive with a token from OAuth Playground (`test/live_drive_test.dart`).
+
+## Testing against real Google Drive
+
+`test/live_drive_test.dart` runs the Drive storage and two phones syncing through real Drive. It is skipped unless
+asked for:
+
+1. Get an access token at https://developers.google.com/oauthplayground: enter the scope
+   `https://www.googleapis.com/auth/drive.appdata` in *Input your own scopes*, authorize with a test Google account,
+   then *Exchange authorization code for tokens*. It is free and valid for an hour, and it can only use the hidden app
+   folder of the Playground's own OAuth client, not other files of the account.
+2. Run it from this folder:
+
+   ```bash
+   DRIVE_ACCESS_TOKEN=<token> flutter test test/live_drive_test.dart --dart-define=ZPEVNIK_TARGET=ZPS --dart-define=LIVE_DRIVE=true
+   ```
+
+The test deletes all files in that app folder before and after it runs.
