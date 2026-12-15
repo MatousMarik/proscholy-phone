@@ -19,6 +19,8 @@ sealed class Playlist with _$Playlist implements Identifiable, RecentItem, Songs
     @Unique(onConflict: ConflictStrategy.fail) required String name,
     required int rank,
     @Backlink() required ToMany<PlaylistRecord> records,
+    // identifies the playlist across devices of signed in user, empty until the playlist is synced for the first time
+    @Default('') String syncId,
   }) = _Playlist;
 
   // its id is set when it is added to playlists

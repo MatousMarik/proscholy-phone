@@ -131,5 +131,17 @@
 	</array>
 	<key>io.flutter.embedded_views_preview</key>
 	<true/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<!-- REVERSED_CLIENT_ID from GoogleService-Info.plist, needed by Google sign in -->
+				<string>com.googleusercontent.apps.1053312555544-rubd9dm06da6qqv3dppg5ht7cqfrqqbp</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

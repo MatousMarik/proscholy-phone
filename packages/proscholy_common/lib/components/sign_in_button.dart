@@ -5,6 +5,8 @@ import 'package:proscholy_common/constants.dart';
 import 'package:proscholy_common/utils/extensions.dart';
 
 const _logosPath = 'assets/images/logos';
+// logos are in assets of this package, not of the apps
+const _logosPackage = 'proscholy_common';
 
 enum SignInButtonType {
   google,
@@ -64,10 +66,11 @@ extension _SignInButtonTypeExtension on SignInButtonType {
   Widget logo(ThemeData theme) {
     switch (this) {
       case SignInButtonType.google:
-        return Image.asset('$_logosPath/google.png', height: 32);
+        return Image.asset('$_logosPath/google.png', package: _logosPackage, height: 32);
       case SignInButtonType.apple:
         return Image.asset(
           theme.brightness.isLight ? '$_logosPath/apple_light.png' : '$_logosPath/apple_dark.png',
+          package: _logosPackage,
           height: 32,
         );
       case SignInButtonType.noSignIn:

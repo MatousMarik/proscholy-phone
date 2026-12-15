@@ -11,7 +11,10 @@ import 'package:sentry_flutter/sentry_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:zpevnik/firebase_options.dart';
+import 'package:zpevnik/google_drive_account_service.dart';
+import 'package:proscholy_common/providers/account.dart';
 import 'package:proscholy_common/providers/app_dependencies.dart';
+import 'package:proscholy_common/providers/playlist_sync.dart';
 import 'package:proscholy_common/providers/settings.dart';
 import 'package:proscholy_common/providers/update.dart';
 import 'package:proscholy_common/routing/navigator_observer.dart';
@@ -58,10 +61,15 @@ Future<void> _start() async {
   // check if app was opened from spotlight search on iOS
   final initialRoute = await SpotlightService.instance.getInitialRoute();
 
-  runApp(ProviderScope(
-    overrides: [appDependenciesProvider.overrideWithValue(appDependencies)],
-    child: MainWidget(initialRoute: initialRoute),
-  ));
+  runApp(
+    ProviderScope(
+      overrides: [
+        appDependenciesProvider.overrideWithValue(appDependencies),
+        accountServiceProvider.overrideWithValue(GoogleDriveAccountService(appDependencies.sharedPreferences)),
+      ],
+      child: MainWidget(initialRoute: initialRoute),
+    ),
+  );
 }
 
 class MainWidget extends ConsumerWidget {
@@ -71,6 +79,9 @@ class MainWidget extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // playlists of signed in user are synced while the app runs
+    ref.listen(playlistSyncProvider, (_, _) {});
+
     final darkModeEnabled = ref.watch(settingsProvider.select((settings) => settings.darkModeEnabled));
     final seedColor = ref.watch(settingsProvider.select((settings) => Color(settings.seedColor)));
 

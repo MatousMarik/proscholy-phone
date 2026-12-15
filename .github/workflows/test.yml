@@ -46,3 +46,7 @@ jobs:
       - name: Install ObjectBox library
         run: bash <(curl -s https://raw.githubusercontent.com/objectbox/objectbox-c/v6.0.0-beta2/download.sh) --quiet --install 6.0.0-beta2
       - run: flutter test --dart-define=ZPEVNIK_TARGET=${{ matrix.target }}
+      # Google Drive storage and sync of the app, against a fake Drive
+      - name: Test ZPS app
+        if: matrix.target == 'ZPS'
+        run: cd ../../apps/zps && flutter test --dart-define=ZPEVNIK_TARGET=ZPS

@@ -2,6 +2,7 @@ import 'package:flex_color_picker/flex_color_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:proscholy_common/components/account_section.dart';
 import 'package:proscholy_common/components/custom/close_button.dart';
 import 'package:proscholy_common/components/font_size_slider.dart';
 import 'package:proscholy_common/components/highlightable_widget.dart';
@@ -34,6 +35,7 @@ class SettingsScreen extends ConsumerWidget {
           child: SingleChildScrollView(
             child: Column(
               children: [
+                const AccountSection(),
                 _buildAppSettings(context, ref),
                 _buildSongSettings(context, ref),
                 _buildUpdate(context, ref),

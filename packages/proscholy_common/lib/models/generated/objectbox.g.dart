@@ -426,7 +426,7 @@ final _entities = <obx_int.ModelEntity>[
   obx_int.ModelEntity(
     id: const obx_int.IdUid(16, 2711299414835728808),
     name: 'Playlist',
-    lastPropertyId: const obx_int.IdUid(4, 344917746087617944),
+    lastPropertyId: const obx_int.IdUid(5, 3486681689222284108),
     flags: 0,
     properties: <obx_int.ModelProperty>[
       obx_int.ModelProperty(
@@ -446,6 +446,12 @@ final _entities = <obx_int.ModelEntity>[
         id: const obx_int.IdUid(3, 8873413204595320183),
         name: 'rank',
         type: 6,
+        flags: 0,
+      ),
+      obx_int.ModelProperty(
+        id: const obx_int.IdUid(5, 3486681689222284108),
+        name: 'syncId',
+        type: 9,
         flags: 0,
       ),
     ],
@@ -1472,10 +1478,12 @@ obx_int.ModelDefinition getObjectBoxModel() {
       },
       objectToFB: (Playlist object, fb.Builder fbb) {
         final nameOffset = fbb.writeString(object.name);
-        fbb.startTable(5);
+        final syncIdOffset = fbb.writeString(object.syncId);
+        fbb.startTable(6);
         fbb.addInt64(0, object.id);
         fbb.addOffset(1, nameOffset);
         fbb.addInt64(2, object.rank);
+        fbb.addOffset(4, syncIdOffset);
         fbb.finish(fbb.endTable());
         return object.id;
       },
@@ -1498,11 +1506,15 @@ obx_int.ModelDefinition getObjectBoxModel() {
           0,
         );
         final recordsParam = obx.ToMany<PlaylistRecord>();
+        final syncIdParam = const fb.StringReader(
+          asciiOptimization: true,
+        ).vTableGet(buffer, rootOffset, 12, '');
         final object = Playlist(
           id: idParam,
           name: nameParam,
           rank: rankParam,
           records: recordsParam,
+          syncId: syncIdParam,
         );
         obx_int.InternalToManyAccess.setRelInfo<Playlist>(
           object.records,
@@ -2080,6 +2092,11 @@ class Playlist_ {
   /// See [Playlist.rank].
   static final rank = obx.QueryIntegerProperty<Playlist>(
     _entities[8].properties[2],
+  );
+
+  /// See [Playlist.syncId].
+  static final syncId = obx.QueryStringProperty<Playlist>(
+    _entities[8].properties[3],
   );
 
   /// see [Playlist.records]
